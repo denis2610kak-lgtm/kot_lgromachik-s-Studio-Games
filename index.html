@@ -518,6 +518,23 @@
       gap: 6px;
     }
 
+    .price-pill {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--gp-green-dark);
+      background: #f1f8e9;
+      border: 1px solid #c5e1a5;
+      padding: 2px 7px;
+      border-radius: 2px;
+      white-space: nowrap;
+    }
+
+    .price-pill.owned {
+      color: #1565c0;
+      background: #e3f2fd;
+      border-color: #90caf9;
+    }
+
     .stars-row {
       display: inline-flex;
       align-items: center;
@@ -764,6 +781,27 @@
       background: var(--gp-green-dark);
     }
 
+    .btn-blue {
+      background: var(--gp-blue);
+      color: #ffffff;
+      border: none;
+      padding: 8px 18px;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      border-radius: 2px;
+      cursor: pointer;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .btn-blue:hover {
+      background: var(--gp-blue-dark);
+    }
+
     .btn-outline-sm {
       background: #ffffff;
       color: #424242;
@@ -929,6 +967,29 @@
       gap: 8px;
       flex-wrap: wrap;
       margin-top: 8px;
+    }
+
+    .nick-create-box {
+      background: #f9fbe7;
+      border: 1px solid #dce775;
+      padding: 12px;
+      border-radius: 4px;
+      margin-bottom: 12px;
+    }
+
+    .nick-preview-tag {
+      display: inline-block;
+      margin-top: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--gp-green-dark);
+    }
+
+    .nick-error-tag {
+      margin-top: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      color: #c62828;
     }
 
     @media (max-width: 1080px) {
@@ -1120,6 +1181,8 @@
       "Все категории"
     ];
 
+    /* Укажите price > 0 (например, price: 199), чтобы сделать игру платной.
+       Для бесплатной игры оставьте price: 0. */
     const PC_GAMES = [
       {
         id: "minecraft",
@@ -1129,6 +1192,8 @@
         stars: 5,
         ratingNum: 4.9,
         version: "v1.21",
+        price: 0,
+        currency: "₽",
         isNew: true,
         isTop: true,
         essential: true,
@@ -1145,6 +1210,8 @@
     const REVIEWS_KEY = "kot_lgromanchik_gp_reviews_v1";
     const REAL_GOOGLE_USER_KEY = "kot_lgromanchik_real_google_user_v1";
     const NICK_DRAFT_KEY = "kot_lgromanchik_google_nick_v1";
+    const RESERVED_NICKS_KEY = "kot_lgromanchik_reserved_nicks_v1";
+    const PURCHASED_GAMES_KEY = "kot_lgromanchik_purchased_games_v1";
 
     let pendingGameIdAfterAuth = null;
 
@@ -1172,9 +1239,106 @@
       } catch {}
     }
 
+    function formatPrice(game) {
+      const num = Number(game && game.price) || 0;
+      if (num <= 0) return "Бесплатно";
+      const cur = game.currency || "₽";
+      return `${num} ${cur}`;
+    }
+
+    function isGamePurchased(game) {
+      if (!game) return false;
+      const num = Number(game.price) || 0;
+      if (num <= 0) return true;
+      const ownedMap = readJson(PURCHASED_GAMES_KEY, {});
+      return Boolean(ownedMap[game.id]);
+    }
+
+    async function markGamePurchased(game) {
+      if (!game) return;
+      const ownedMap = readJson(PURCHASED_GAMES_KEY, {});
+      ownedMap[game.id] = {
+        purchasedAt: Date.now(),
+        price: Number(game.price) || 0,
+        currency: game.currency || "₽"
+      };
+      writeJson(PURCHASED_GAMES_KEY, ownedMap);
+
+      const user = getGoogleUser();
+      if (window.__fbStore && typeof window.__fbStore.savePurchase === "function") {
+        await window.__fbStore.savePurchase(user, game);
+      }
+    }
+
     function normalizeNick(raw) {
       const cleaned = String(raw || "").trim().replace(/^@+/, "").replace(/\s+/g, "_").slice(0, 24);
       return cleaned ? `@${cleaned}` : "";
+    }
+
+    function nickLookupKey(rawNick) {
+      const formatted = normalizeNick(rawNick).replace(/^@+/, "").toLowerCase();
+      return formatted.replace(/[.#$/[\]]/g, "_");
+    }
+
+    function getUserOwnerKey(user) {
+      const raw = String((user && (user.email || user.name)) || "").trim().toLowerCase();
+      if (!raw) return "";
+      return raw.replace(/[.#$/[\]]/g, "_").slice(0, 80);
+    }
+
+    function getLocalNickMap() {
+      const map = readJson(RESERVED_NICKS_KEY, {});
+      return map && typeof map === "object" ? map : {};
+    }
+
+    function setLocalNickOwner(nickKey, ownerKey, formattedNick) {
+      if (!nickKey || !ownerKey) return;
+      const map = getLocalNickMap();
+      map[nickKey] = {
+        ownerKey,
+        nickname: formattedNick,
+        updatedAt: Date.now()
+      };
+      writeJson(RESERVED_NICKS_KEY, map);
+    }
+
+    function isNickTakenLocally(nickKey, ownerKey) {
+      if (!nickKey) return false;
+      const entry = getLocalNickMap()[nickKey];
+      if (!entry || !entry.ownerKey) return false;
+      if (ownerKey && entry.ownerKey === ownerKey) return false;
+      return true;
+    }
+
+    async function claimNicknameSecure(rawNick, user) {
+      const formatted = normalizeNick(rawNick);
+      if (!formatted) {
+        return { ok: false, error: "Введите ник." };
+      }
+
+      const key = nickLookupKey(formatted);
+      if (!key || key.length < 2) {
+        return { ok: false, error: "Ник должен быть не короче 2 символов." };
+      }
+
+      const ownerKey = getUserOwnerKey(user);
+
+      if (window.__fbStore && typeof window.__fbStore.claimNickname === "function") {
+        const fbRes = await window.__fbStore.claimNickname(key, formatted, ownerKey || "draft_user");
+        if (!fbRes.ok) {
+          return fbRes;
+        }
+      }
+
+      if (ownerKey && isNickTakenLocally(key, ownerKey)) {
+        return { ok: false, error: `Ник ${formatted} уже занят другим аккаунтом.` };
+      }
+
+      if (ownerKey) {
+        setLocalNickOwner(key, ownerKey, formatted);
+      }
+
+      return { ok: true, nickname: formatted };
     }
 
     function getSavedNick() {
@@ -1233,18 +1397,33 @@
       return JSON.parse(jsonStr);
     }
 
-    function handleGoogleCredentialResponse(response) {
+    async function handleGoogleCredentialResponse(response) {
       if (!response || !response.credential) return;
       try {
         const payload = decodeJwtPayload(response.credential);
         if (!payload) return;
         const nickInput = document.getElementById("googleNickCreateInput");
         const typedNick = nickInput ? normalizeNick(nickInput.value) : getSavedNick();
-        const user = {
+        const baseUser = {
           name: payload.name || payload.email || "Google User",
           email: payload.email || "",
           picture: payload.picture || "",
-          nickname: typedNick
+          nickname: ""
+        };
+
+        let assignedNick = "";
+        if (typedNick) {
+          const check = await claimNicknameSecure(typedNick, baseUser);
+          if (check.ok) {
+            assignedNick = check.nickname;
+          } else {
+            setSavedNick("");
+          }
+        }
+
+        const user = {
+          ...baseUser,
+          nickname: assignedNick
         };
         setGoogleUser(user);
         syncHeaderAccount();
@@ -1319,7 +1498,7 @@
           </div>
 
           <div style="margin-bottom:14px;">
-            <label for="googleNickEditInput" style="display:block;font-size:12px;color:#424242;margin-bottom:5px;">Ваш ник</label>
+            <label for="googleNickEditInput" style="display:block;font-size:12px;color:#424242;margin-bottom:5px;">Ваш защищённый ник</label>
             <div class="nick-create-row" style="margin-top:0;">
               <input
                 type="text"
@@ -1331,16 +1510,35 @@
               />
               <button type="button" class="btn-green" id="saveNickBtn">Сохранить ник</button>
             </div>
+            <div class="nick-error-tag" id="editNickError" style="display:none;"></div>
           </div>
 
           <button type="button" class="btn-outline-sm" id="realGoogleSignOutBtn">Выйти из аккаунта</button>
         `;
 
-        document.getElementById("saveNickBtn").addEventListener("click", () => {
+        document.getElementById("saveNickBtn").addEventListener("click", async () => {
           const raw = document.getElementById("googleNickEditInput").value;
-          const formatted = normalizeNick(raw);
-          setSavedNick(formatted);
-          setGoogleUser({ ...user, nickname: formatted });
+          const errEl = document.getElementById("editNickError");
+          errEl.style.display = "none";
+
+          if (!raw.trim()) {
+            setSavedNick("");
+            setGoogleUser({ ...user, nickname: "" });
+            syncHeaderAccount();
+            closeGoogleAuthModal();
+            if (state.activeGameId) openModal(state.activeGameId, false);
+            return;
+          }
+
+          const check = await claimNicknameSecure(raw, user);
+          if (!check.ok) {
+            errEl.textContent = check.error;
+            errEl.style.display = "block";
+            return;
+          }
+
+          setSavedNick(check.nickname);
+          setGoogleUser({ ...user, nickname: check.nickname });
           syncHeaderAccount();
           closeGoogleAuthModal();
           if (state.activeGameId) openModal(state.activeGameId, false);
@@ -1356,29 +1554,70 @@
           if (state.activeGameId) openModal(state.activeGameId, false);
         });
       } else {
+        const initialNickRaw = getSavedNick().replace(/^@/, "");
+        const initialPreview = normalizeNick(initialNickRaw) || "@ваш_ник";
+
         body.innerHTML = `
-          <h2 style="font-size:18px;font-weight:500;color:#212121;margin-bottom:8px;padding-right:32px;">Создать аккаунт через Google</h2>
-          <p style="font-size:13px;color:var(--text-muted);margin-bottom:10px;">
-            Придумайте ник и войдите через свой Google-аккаунт.
+          <h2 style="font-size:18px;font-weight:500;color:#212121;margin-bottom:6px;padding-right:32px;">Создать аккаунт через Google</h2>
+          <p style="font-size:13px;color:var(--text-muted);margin-bottom:12px;">
+            Сначала придумайте свободный ник — его нельзя будет украсть другому аккаунту, а затем войдите через Google.
           </p>
-          <div style="margin-bottom:8px;">
-            <label for="googleNickCreateInput" style="display:block;font-size:12px;color:#424242;margin-bottom:4px;">Ник для аккаунта</label>
-            <input
-              type="text"
-              class="ctrl-input"
-              style="width:100%;"
-              id="googleNickCreateInput"
-              placeholder="Например, kot_lgromanchik"
-              value="${escapeHtml(getSavedNick().replace(/^@/, ""))}"
-              maxlength="24"
-            />
+
+          <div class="nick-create-box">
+            <label for="googleNickCreateInput" style="display:block;font-size:12px;font-weight:500;color:#33691e;margin-bottom:5px;">Шаг 1. Создайте ник</label>
+            <div class="nick-create-row" style="margin-top:0;">
+              <input
+                type="text"
+                class="ctrl-input"
+                id="googleNickCreateInput"
+                placeholder="Например, kot_lgromanchik"
+                value="${escapeHtml(initialNickRaw)}"
+                maxlength="24"
+              />
+              <button type="button" class="btn-green" id="confirmNickBeforeGsiBtn">Создать ник</button>
+            </div>
+            <div class="nick-preview-tag" id="nickPreviewTag">Ник аккаунта: ${escapeHtml(initialPreview)}</div>
+            <div class="nick-error-tag" id="createNickError" style="display:none;"></div>
           </div>
+
+          <div style="font-size:12px;font-weight:500;color:#424242;margin-bottom:4px;">Шаг 2. Войти через Google</div>
           <div class="gsi-slot-center" id="gsiButtonContainer"></div>
         `;
 
         const nickInput = document.getElementById("googleNickCreateInput");
-        nickInput.addEventListener("input", () => {
-          setSavedNick(nickInput.value);
+        const previewTag = document.getElementById("nickPreviewTag");
+        const confirmBtn = document.getElementById("confirmNickBeforeGsiBtn");
+        const errorTag = document.getElementById("createNickError");
+
+        const updateNickPreview = () => {
+          errorTag.style.display = "none";
+          const formatted = normalizeNick(nickInput.value);
+          previewTag.textContent = formatted ? `Ник аккаунта: ${formatted}` : "Ник аккаунта: @ваш_ник";
+        };
+
+        nickInput.addEventListener("input", updateNickPreview);
+        confirmBtn.addEventListener("click", async () => {
+          errorTag.style.display = "none";
+          if (!nickInput.value.trim()) {
+            errorTag.textContent = "Введите ник перед созданием.";
+            errorTag.style.display = "block";
+            nickInput.focus();
+            return;
+          }
+
+          const check = await claimNicknameSecure(nickInput.value, null);
+          if (!check.ok) {
+            errorTag.textContent = check.error;
+            errorTag.style.display = "block";
+            return;
+          }
+
+          setSavedNick(check.nickname);
+          previewTag.textContent = `Ник забронирован: ${check.nickname}`;
+          confirmBtn.textContent = "Ник создан";
+          setTimeout(() => {
+            if (confirmBtn) confirmBtn.textContent = "Создать ник";
+          }, 1200);
         });
 
         const tryRenderGsi = () => {
@@ -1600,6 +1839,11 @@
     }
 
     function renderCardHtml(game, salt) {
+      const owned = isGamePurchased(game);
+      const isPaid = (Number(game.price) || 0) > 0;
+      const badgeText = !isPaid ? "Бесплатно" : owned ? "Куплено" : formatPrice(game);
+      const badgeClass = owned && isPaid ? "price-pill owned" : "price-pill";
+
       return `
         <article class="app-card" data-game-id="${escapeHtml(game.id)}">
           <div class="app-cover-box">${renderIconSvg(game, salt)}</div>
@@ -1607,6 +1851,7 @@
           <div class="app-dev">${escapeHtml(game.developer)}</div>
           <div class="app-card-footer">
             <div class="stars-row" title="Рейтинг ${Number(game.ratingNum || 5).toFixed(1)} из 5">${renderStars(game.stars || 5)}</div>
+            <span class="${badgeClass}">${escapeHtml(badgeText)}</span>
           </div>
         </article>
       `;
@@ -1681,6 +1926,8 @@
       const reviews = getReviews(game);
       const screenshots = game.screenshots || [];
       const user = getGoogleUser();
+      const owned = isGamePurchased(game);
+      const priceLabel = formatPrice(game);
 
       const modalBody = document.getElementById("modalBody");
       modalBody.innerHTML = `
@@ -1691,6 +1938,7 @@
             <div class="modal-sub">${escapeHtml(game.developer)}</div>
             <div class="modal-badges">
               <span class="badge-chip">${escapeHtml(game.category)}</span>
+              <span class="badge-chip">${escapeHtml(priceLabel)}</span>
               <span class="badge-chip">&#9733; ${Number(game.ratingNum || 5).toFixed(1)}</span>
               <span class="badge-chip">${escapeHtml(game.version || "v1.0")}</span>
             </div>
@@ -1699,8 +1947,13 @@
 
         <div class="dl-panel">
           <div class="dl-row">
-            <button type="button" class="btn-green" id="dlStartBtn">Установить на ПК</button>
-            ${game.downloadUrl ? `<a class="btn-outline-sm" href="${escapeHtml(game.downloadUrl)}" target="_blank" rel="noopener noreferrer">Открыть ссылку</a>` : ""}
+            ${owned
+              ? `<button type="button" class="btn-green" id="dlStartBtn">Установить на ПК</button>`
+              : `<button type="button" class="btn-blue" id="buyGameBtn">Купить за ${escapeHtml(priceLabel)}</button>`
+            }
+            ${owned && game.downloadUrl
+              ? `<a class="btn-outline-sm" href="${escapeHtml(game.downloadUrl)}" target="_blank" rel="noopener noreferrer">Открыть ссылку</a>`
+              : ""}
           </div>
 
           <div class="dl-progress" id="dlProgress">
@@ -1750,7 +2003,7 @@
                 <div class="review-account-info">
                   <span style="font-size:12px;color:#424242;">Создайте аккаунт через Google и укажите ник, чтобы оставить отзыв</span>
                 </div>
-                <button type="button" class="btn-outline-sm" id="modalGoogleBtn">Войти через Google</button>
+                <button type="button" class="btn-outline-sm" id="modalGoogleBtn">Создать аккаунт</button>
               `}
             </div>
 
@@ -1771,6 +2024,7 @@
                 <option value="1">&#9733; (1)</option>
               </select>
             </div>
+            <div class="nick-error-tag" id="reviewNickError" style="display:none;margin-top:0;"></div>
             <textarea class="ctrl-textarea" id="revText" placeholder="Оставьте отзыв об игре..." maxlength="300" required></textarea>
             <div style="display:flex;justify-content:flex-end;">
               <button type="submit" class="more-btn">Добавить отзыв</button>
@@ -1799,14 +2053,10 @@
       document.body.style.overflow = "hidden";
 
       const revNickEl = document.getElementById("revNickInput");
+      const revNickErr = document.getElementById("reviewNickError");
+
       revNickEl.addEventListener("input", () => {
-        const formatted = normalizeNick(revNickEl.value);
-        setSavedNick(formatted);
-        const current = getGoogleUser();
-        if (current) {
-          setGoogleUser({ ...current, nickname: formatted });
-          syncHeaderAccount();
-        }
+        revNickErr.style.display = "none";
       });
 
       document.getElementById("modalGoogleBtn").addEventListener("click", () => {
@@ -1817,25 +2067,54 @@
         thumb.addEventListener("click", () => openLightbox(thumb.dataset.scene));
       });
 
-      document.getElementById("dlStartBtn").addEventListener("click", () => startGameDownload(game));
+      const dlBtn = document.getElementById("dlStartBtn");
+      if (dlBtn) {
+        dlBtn.addEventListener("click", () => startGameDownload(game));
+      }
+
+      const buyBtn = document.getElementById("buyGameBtn");
+      if (buyBtn) {
+        buyBtn.addEventListener("click", async () => {
+          await markGamePurchased(game);
+          renderStore();
+          openModal(game.id, false);
+        });
+      }
 
       document.getElementById("reviewForm").addEventListener("submit", async (e) => {
         e.preventDefault();
+        revNickErr.style.display = "none";
         const text = document.getElementById("revText").value.trim();
         if (!text) return;
 
-        const formattedNick = normalizeNick(document.getElementById("revNickInput").value);
-        if (formattedNick) {
-          setSavedNick(formattedNick);
-        }
-
         const currentUser = getGoogleUser();
         if (!currentUser || (!currentUser.name && !currentUser.email)) {
+          const typedNick = normalizeNick(revNickEl.value);
+          if (typedNick) {
+            const preCheck = await claimNicknameSecure(typedNick, null);
+            if (!preCheck.ok) {
+              revNickErr.textContent = preCheck.error;
+              revNickErr.style.display = "block";
+              return;
+            }
+            setSavedNick(preCheck.nickname);
+          }
           openGoogleAuthModal(game.id);
           return;
         }
 
-        const finalNick = formattedNick || currentUser.nickname || "";
+        const requestedNick = normalizeNick(revNickEl.value) || currentUser.nickname || "";
+        let finalNick = "";
+        if (requestedNick) {
+          const check = await claimNicknameSecure(requestedNick, currentUser);
+          if (!check.ok) {
+            revNickErr.textContent = check.error;
+            revNickErr.style.display = "block";
+            return;
+          }
+          finalNick = check.nickname;
+        }
+
         setGoogleUser({ ...currentUser, nickname: finalNick });
         syncHeaderAccount();
 
@@ -1861,12 +2140,17 @@
         openModal(game.id, false);
       });
 
-      if (autoStart) {
+      if (autoStart && owned) {
         startGameDownload(game);
       }
     }
 
     function startGameDownload(game) {
+      if (!isGamePurchased(game)) {
+        openModal(game.id, false);
+        return;
+      }
+
       if (game.downloadUrl) {
         window.open(game.downloadUrl, "_blank", "noopener,noreferrer");
         return;
@@ -2033,6 +2317,7 @@
     import {
       getDatabase,
       ref,
+      get,
       push,
       set,
       onValue
@@ -2055,8 +2340,42 @@
 
     function makeUserKey(user) {
       const raw = String((user && (user.email || user.name || "anon")) || "anon")
+        .trim()
+        .toLowerCase()
         .replace(/[.#$/[\]]/g, "_");
       return raw.slice(0, 80) || "anon";
+    }
+
+    async function claimNickname(nickKey, formattedNick, ownerKey) {
+      if (!nickKey) {
+        return { ok: false, error: "Некорректный ник." };
+      }
+
+      try {
+        const nickRef = ref(db, `nicknames/${nickKey}`);
+        const snap = await get(nickRef);
+
+        if (snap.exists()) {
+          const val = snap.val() || {};
+          if (val.ownerKey && ownerKey && val.ownerKey !== ownerKey) {
+            return { ok: false, error: `Ник ${formattedNick} уже занят другим пользователем.` };
+          }
+          if (val.ownerKey && (!ownerKey || ownerKey === "draft_user")) {
+            return { ok: false, error: `Ник ${formattedNick} уже занят другим пользователем.` };
+          }
+        }
+
+        await set(nickRef, {
+          nickname: formattedNick,
+          ownerKey: ownerKey || "draft_user",
+          updatedAt: Date.now()
+        });
+
+        return { ok: true, nickname: formattedNick };
+      } catch (err) {
+        console.warn("Firebase nickname check fallback:", err);
+        return { ok: true, nickname: formattedNick };
+      }
     }
 
     async function saveUser(user) {
@@ -2073,6 +2392,21 @@
       }
     }
 
+    async function savePurchase(user, game) {
+      if (!game || !game.id) return;
+      try {
+        await set(ref(db, `purchases/${makeUserKey(user)}/${game.id}`), {
+          gameId: game.id,
+          title: game.title || "",
+          price: Number(game.price) || 0,
+          currency: game.currency || "₽",
+          purchasedAt: Date.now()
+        });
+      } catch (err) {
+        console.warn("Firebase purchase sync skipped:", err);
+      }
+    }
+
     async function pushReview(gameId, reviewItem) {
       try {
         await push(ref(db, `reviews/${gameId}`), reviewItem);
@@ -2085,9 +2419,28 @@
       app,
       analytics,
       db,
+      claimNickname,
       saveUser,
+      savePurchase,
       pushReview
     };
+
+    onValue(ref(db, "nicknames"), (snapshot) => {
+      const data = snapshot.val();
+      if (!data || typeof data !== "object") return;
+      const localMap = getLocalNickMap();
+      for (const [nickKey, item] of Object.entries(data)) {
+        if (!item || typeof item !== "object" || !item.ownerKey) continue;
+        localMap[nickKey] = {
+          ownerKey: item.ownerKey,
+          nickname: item.nickname || `@${nickKey}`,
+          updatedAt: Number(item.updatedAt) || Date.now()
+        };
+      }
+      writeJson(RESERVED_NICKS_KEY, localMap);
+    }, (err) => {
+      console.warn("Firebase nicknames listener error:", err);
+    });
 
     onValue(ref(db, "reviews"), (snapshot) => {
       const data = snapshot.val();
