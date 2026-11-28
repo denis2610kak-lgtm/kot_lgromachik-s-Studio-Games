@@ -1184,9 +1184,30 @@
       "Все категории"
     ];
 
-    /* Укажите price > 0 (например, price: 199), чтобы игра была не бесплатной.
+    /* Укажите price > 0 (например, price: 299), чтобы игра была не бесплатной.
        Для бесплатной игры укажите price: 0. */
     const PC_GAMES = [
+      {
+        id: "hello-neighbor",
+        title: "Hello Neighbor",
+        developer: "kot_lgromanchik's Studio",
+        category: "Игры",
+        stars: 5,
+        ratingNum: 4.8,
+        version: "v1.4",
+        price: 299,
+        currency: "₽",
+        isNew: true,
+        isTop: true,
+        essential: true,
+        platform: "Windows 10/11 (64-bit)",
+        downloadUrl: "",
+        fileName: "Hello_Neighbor_Setup_v1.4.exe",
+        shortDesc: "Стелс-хоррор про проникновение в дом таинственного соседа.",
+        description: "Пробирайтесь в дом соседа, решайте головоломки и узнайте, что он прячет в подвале, пока искусственный интеллект подстраивается под ваши действия.",
+        screenshots: ["neighbor-house", "wooden-bridge", "overworld-hills"],
+        defaultReviews: []
+      },
       {
         id: "minecraft",
         title: "Minecraft",
@@ -1678,6 +1699,31 @@
 
     function renderIconSvg(game, salt = "card") {
       const uid = `gp-icon-${game.id}-${salt}`;
+      if (game.id === "hello-neighbor") {
+        return `
+          <svg viewBox="0 0 128 128" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="${uid}-bg" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stop-color="#ffb74d"/>
+                <stop offset="58%" stop-color="#ff8a65"/>
+                <stop offset="100%" stop-color="#5d4037"/>
+              </linearGradient>
+            </defs>
+            <rect width="128" height="128" fill="url(#${uid}-bg)"/>
+            <rect x="0" y="92" width="128" height="36" fill="#558b2f"/>
+            <polygon points="18,62 64,22 110,62" fill="#e65100" stroke="#4e342e" stroke-width="2"/>
+            <rect x="26" y="62" width="76" height="40" fill="#ffe0b2" stroke="#4e342e" stroke-width="2"/>
+            <rect x="36" y="72" width="16" height="16" fill="#fff59d" stroke="#5d4037" stroke-width="1.5"/>
+            <rect x="76" y="72" width="16" height="16" fill="#fff59d" stroke="#5d4037" stroke-width="1.5"/>
+            <rect x="57" y="78" width="14" height="24" fill="#6d4c41" stroke="#3e2723" stroke-width="1.5"/>
+            <circle cx="64" cy="46" r="10" fill="#ffffff" stroke="#212121" stroke-width="1.5"/>
+            <circle cx="64" cy="46" r="3.5" fill="#212121"/>
+            <rect x="6" y="10" width="116" height="20" rx="4" fill="#263238" opacity="0.9"/>
+            <text x="64" y="24" text-anchor="middle" fill="#ffffff" font-family="Roboto, Arial, sans-serif" font-size="11" font-weight="700" letter-spacing="0.8">HELLO NEIGHBOR</text>
+          </svg>
+        `;
+      }
+
       return `
         <svg viewBox="0 0 128 128" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">
           <defs>
@@ -1713,6 +1759,20 @@
 
     function renderScreenshotSvg(sceneKey, salt = "thumb") {
       const uid = `gp-scr-${sceneKey}-${salt}`;
+      if (sceneKey === "neighbor-house") {
+        return `
+          <svg viewBox="0 0 320 180" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">
+            <rect width="320" height="180" fill="#ffab91"/>
+            <rect x="0" y="124" width="320" height="56" fill="#689f38"/>
+            <polygon points="75,92 160,28 245,92" fill="#d84315" stroke="#3e2723" stroke-width="2"/>
+            <rect x="92" y="92" width="136" height="56" fill="#ffe0b2" stroke="#4e342e" stroke-width="2"/>
+            <rect x="110" y="106" width="28" height="24" fill="#fff59d" stroke="#5d4037" stroke-width="1.5"/>
+            <rect x="182" y="106" width="28" height="24" fill="#fff59d" stroke="#5d4037" stroke-width="1.5"/>
+            <rect x="148" y="114" width="24" height="34" fill="#5d4037"/>
+          </svg>
+        `;
+      }
+
       if (sceneKey === "wooden-bridge") {
         return `
           <svg viewBox="0 0 320 180" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">
