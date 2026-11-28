@@ -957,9 +957,12 @@
 
     .gsi-slot-center {
       display: flex;
+      flex-direction: column;
+      align-items: center;
       justify-content: center;
+      gap: 8px;
       margin: 12px 0;
-      min-height: 42px;
+      min-height: 44px;
     }
 
     .nick-create-row {
@@ -1181,8 +1184,8 @@
       "Все категории"
     ];
 
-    /* Укажите price > 0 (например, price: 199), чтобы сделать игру платной.
-       Для бесплатной игры оставьте price: 0. */
+    /* Укажите price > 0 (например, price: 199), чтобы игра была не бесплатной.
+       Для бесплатной игры укажите price: 0. */
     const PC_GAMES = [
       {
         id: "minecraft",
@@ -1192,7 +1195,7 @@
         stars: 5,
         ratingNum: 4.9,
         version: "v1.21",
-        price: 0,
+        price: 199,
         currency: "₽",
         isNew: true,
         isTop: true,
@@ -1310,7 +1313,7 @@
       return true;
     }
 
-    async function claimNicknameSecure(rawNick, user) {
+    async function claimNicknameSecure(rawNick, user, commitToDb = true) {
       const formatted = normalizeNick(rawNick);
       if (!formatted) {
         return { ok: false, error: "Введите ник." };
@@ -1323,18 +1326,18 @@
 
       const ownerKey = getUserOwnerKey(user);
 
+      if (ownerKey && isNickTakenLocally(key, ownerKey)) {
+        return { ok: false, error: `Ник ${formatted} уже занят другим аккаунтом.` };
+      }
+
       if (window.__fbStore && typeof window.__fbStore.claimNickname === "function") {
-        const fbRes = await window.__fbStore.claimNickname(key, formatted, ownerKey || "draft_user");
+        const fbRes = await window.__fbStore.claimNickname(key, formatted, ownerKey, commitToDb);
         if (!fbRes.ok) {
           return fbRes;
         }
       }
 
-      if (ownerKey && isNickTakenLocally(key, ownerKey)) {
-        return { ok: false, error: `Ник ${formatted} уже занят другим аккаунтом.` };
-      }
-
-      if (ownerKey) {
+      if (ownerKey && commitToDb) {
         setLocalNickOwner(key, ownerKey, formatted);
       }
 
@@ -1413,7 +1416,7 @@
 
         let assignedNick = "";
         if (typedNick) {
-          const check = await claimNicknameSecure(typedNick, baseUser);
+          const check = await claimNicknameSecure(typedNick, baseUser, true);
           if (check.ok) {
             assignedNick = check.nickname;
           } else {
@@ -1530,7 +1533,7 @@
             return;
           }
 
-          const check = await claimNicknameSecure(raw, user);
+          const check = await claimNicknameSecure(raw, user, true);
           if (!check.ok) {
             errEl.textContent = check.error;
             errEl.style.display = "block";
@@ -1605,7 +1608,7 @@
             return;
           }
 
-          const check = await claimNicknameSecure(nickInput.value, null);
+          const check = await claimNicknameSecure(nickInput.value, null, false);
           if (!check.ok) {
             errorTag.textContent = check.error;
             errorTag.style.display = "block";
@@ -1613,7 +1616,8 @@
           }
 
           setSavedNick(check.nickname);
-          previewTag.textContent = `Ник забронирован: ${check.nickname}`;
+          nickInput.value = check.nickname.replace(/^@/, "");
+          previewTag.textContent = `Ник готов: ${check.nickname} (войдите в Google для закрепления)`;
           confirmBtn.textContent = "Ник создан";
           setTimeout(() => {
             if (confirmBtn) confirmBtn.textContent = "Создать ник";
@@ -1624,6 +1628,7 @@
           const container = document.getElementById("gsiButtonContainer");
           if (!container) return;
           if (initGoogleIdentityServices()) {
+            container.innerHTML = "";
             window.google.accounts.id.renderButton(container, {
               theme: "outline",
               size: "large",
@@ -1631,12 +1636,28 @@
               shape: "rectangular",
               locale: "ru"
             });
+          } else if (!container.querySelector("[data-gsi-fallback]")) {
+            container.innerHTML = `
+              <button type="button" class="btn-blue" data-gsi-fallback="1" id="gsiRetryBtn">Войти через Google</button>
+              <div style="font-size:11px;color:var(--text-muted);text-align:center;">Если окно Google не открылось, отключите VPN или проверьте домен в Google Cloud Console.</div>
+            `;
+            const retryBtn = document.getElementById("gsiRetryBtn");
+            if (retryBtn) {
+              retryBtn.addEventListener("click", () => {
+                if (initGoogleIdentityServices()) {
+                  tryRenderGsi();
+                  try {
+                    window.google.accounts.id.prompt();
+                  } catch {}
+                }
+              });
+            }
           }
         };
 
         tryRenderGsi();
-        setTimeout(tryRenderGsi, 250);
-        setTimeout(tryRenderGsi, 800);
+        setTimeout(tryRenderGsi, 350);
+        setTimeout(tryRenderGsi, 1200);
       }
 
       document.getElementById("googleModalBackdrop").classList.add("open");
@@ -2091,7 +2112,7 @@
         if (!currentUser || (!currentUser.name && !currentUser.email)) {
           const typedNick = normalizeNick(revNickEl.value);
           if (typedNick) {
-            const preCheck = await claimNicknameSecure(typedNick, null);
+            const preCheck = await claimNicknameSecure(typedNick, null, false);
             if (!preCheck.ok) {
               revNickErr.textContent = preCheck.error;
               revNickErr.style.display = "block";
@@ -2106,7 +2127,7 @@
         const requestedNick = normalizeNick(revNickEl.value) || currentUser.nickname || "";
         let finalNick = "";
         if (requestedNick) {
-          const check = await claimNicknameSecure(requestedNick, currentUser);
+          const check = await claimNicknameSecure(requestedNick, currentUser, true);
           if (!check.ok) {
             revNickErr.textContent = check.error;
             revNickErr.style.display = "block";
@@ -2346,7 +2367,7 @@
       return raw.slice(0, 80) || "anon";
     }
 
-    async function claimNickname(nickKey, formattedNick, ownerKey) {
+    async function claimNickname(nickKey, formattedNick, ownerKey, commitToDb = true) {
       if (!nickKey) {
         return { ok: false, error: "Некорректный ник." };
       }
@@ -2360,16 +2381,18 @@
           if (val.ownerKey && ownerKey && val.ownerKey !== ownerKey) {
             return { ok: false, error: `Ник ${formattedNick} уже занят другим пользователем.` };
           }
-          if (val.ownerKey && (!ownerKey || ownerKey === "draft_user")) {
+          if (val.ownerKey && !ownerKey && val.ownerKey !== "draft_user") {
             return { ok: false, error: `Ник ${formattedNick} уже занят другим пользователем.` };
           }
         }
 
-        await set(nickRef, {
-          nickname: formattedNick,
-          ownerKey: ownerKey || "draft_user",
-          updatedAt: Date.now()
-        });
+        if (commitToDb && ownerKey) {
+          await set(nickRef, {
+            nickname: formattedNick,
+            ownerKey,
+            updatedAt: Date.now()
+          });
+        }
 
         return { ok: true, nickname: formattedNick };
       } catch (err) {
